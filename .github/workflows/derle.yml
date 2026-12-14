@@ -1,0 +1,90 @@
+name: Derle ve yayınla
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: derle
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Müşteri randevu sayfası
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.yayin.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Web sürümünü derle
+        run: npm run build
+        env:
+          VITE_SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: yayin
+        uses: actions/deploy-pages@v4
+
+  android:
+    name: Android uygulaması (APK)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+      - name: Web kısmını derle
+        run: npm run build
+        env:
+          VITE_SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      - name: Android projesini hazırla
+        run: |
+          npx cap add android
+          cp -r resources/android/res/* android/app/src/main/res/
+          npx cap sync android
+          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"1.${{ github.run_number }}\"/" android/app/build.gradle
+          chmod +x android/gradlew
+      - name: İmzalı APK derle
+        env:
+          SIFRE: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$SIFRE" ]; then
+            echo "::error::KEYSTORE_PASSWORD adlı gizli değer (secret) eklenmemiş. KURULUM.md dosyasındaki adımlara bakın."
+            exit 1
+          fi
+          cd android
+          ./gradlew assembleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file=$GITHUB_WORKSPACE/keystore/randevu-paneli.jks \
+            -Pandroid.injected.signing.store.password="$SIFRE" \
+            -Pandroid.injected.signing.key.alias=randevu \
+            -Pandroid.injected.signing.key.password="$SIFRE"
+          cp app/build/outputs/apk/release/app-release.apk $GITHUB_WORKSPACE/RandevuPaneli.apk
+      - name: APK'yı indirilebilir yap
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: Randevu Paneli 1.${{ github.run_number }}
+          body: Telefonunuzdan bu sayfayı açın ve aşağıdaki RandevuPaneli.apk dosyasına dokunarak indirin.
+          files: RandevuPaneli.apk
+          make_latest: true

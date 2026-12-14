@@ -1,0 +1,78 @@
+rules_version = '2';
+// Bu kuralları Firebase konsolunda Firestore Database > Kurallar sekmesine yapıştırıp Yayınla'ya basın.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function sahip() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/ayarlar/sahip)
+        && request.auth.uid == get(/databases/$(database)/documents/ayarlar/sahip).data.uid;
+    }
+
+    // İşletme sahibinin kim olduğu (ilk kurulumda bir kez yazılır, sonra değiştirilemez)
+    match /ayarlar/sahip {
+      allow read: if true;
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // İşletme bilgileri, hizmetler, ustalar, saatler: herkes okur, sadece sahip yazar
+    match /ayarlar/isletme {
+      allow read: if true;
+      allow create: if request.auth != null
+        && (sahip() || getAfter(/databases/$(database)/documents/ayarlar/sahip).data.uid == request.auth.uid);
+      allow update: if sahip();
+      allow delete: if false;
+    }
+
+    function gecerli(d) {
+      return d.tarih is string && d.tarih.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.bas is int && d.bas >= 0 && d.bas < 1440
+        && d.sure is int && d.sure >= 5 && d.sure <= 480
+        && d.usta is string && d.usta.size() <= 40;
+    }
+
+    // Randevular: kişisel bilgi içerir. Liste sadece sahibe açık.
+    // Tek bir randevu, linkini bilen müşteri tarafından görülebilir (iptal sayfası için).
+    match /randevular/{id} {
+      allow get: if true;
+      allow list: if sahip();
+      allow create: if sahip() || (
+        request.resource.data.keys().hasOnly(['tarih','bas','sure','usta','ustaAd','hizmetId','hizmet','fiyat','ad','tel','not','durum','kaynak','olusturma'])
+        && gecerli(request.resource.data)
+        && request.resource.data.durum == 'aktif'
+        && request.resource.data.kaynak == 'online'
+        && request.resource.data.ad is string && request.resource.data.ad.size() >= 2 && request.resource.data.ad.size() <= 60
+        && request.resource.data.tel is string && request.resource.data.tel.size() >= 10 && request.resource.data.tel.size() <= 13
+        && request.resource.data.not is string && request.resource.data.not.size() <= 200
+        && request.resource.data.hizmet is string && request.resource.data.hizmet.size() <= 60
+        && request.resource.data.olusturma == request.time
+        && existsAfter(/databases/$(database)/documents/dolu/$(id))
+      );
+      // Müşteri sadece kendi aktif randevusunu iptal edebilir
+      allow update: if sahip() || (
+        resource.data.durum == 'aktif'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['durum'])
+        && request.resource.data.durum == 'iptal'
+      );
+      allow delete: if sahip();
+    }
+
+    // Dolu saatler: kişisel bilgi yok, müşteri sayfası boş saatleri buradan hesaplar
+    match /dolu/{id} {
+      allow read: if true;
+      allow create: if sahip() || (
+        request.resource.data.keys().hasOnly(['tarih','bas','sure','usta'])
+        && gecerli(request.resource.data)
+        && !exists(/databases/$(database)/documents/randevular/$(id))
+        && getAfter(/databases/$(database)/documents/randevular/$(id)).data.tarih == request.resource.data.tarih
+        && getAfter(/databases/$(database)/documents/randevular/$(id)).data.bas == request.resource.data.bas
+        && getAfter(/databases/$(database)/documents/randevular/$(id)).data.sure == request.resource.data.sure
+        && getAfter(/databases/$(database)/documents/randevular/$(id)).data.usta == request.resource.data.usta
+      );
+      allow update: if sahip();
+      allow delete: if sahip() || getAfter(/databases/$(database)/documents/randevular/$(id)).data.durum == 'iptal';
+    }
+
+    match /{belge=**} { allow read, write: if false; }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "appId": "com.berberrandevu.panel",
+  "appName": "Randevu Paneli",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false }
+}
