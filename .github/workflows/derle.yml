@@ -65,22 +65,34 @@ jobs:
           npx cap sync android
           sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"1.${{ github.run_number }}\"/" android/app/build.gradle
           chmod +x android/gradlew
-      - name: İmzalı APK derle
+      - name: APK derle
+        id: apk
         env:
           SIFRE: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          if [ -z "$SIFRE" ]; then
-            echo "::error::KEYSTORE_PASSWORD adlı gizli değer (secret) eklenmemiş. KURULUM.md dosyasındaki adımlara bakın."
-            exit 1
-          fi
           cd android
-          ./gradlew assembleRelease --no-daemon \
-            -Pandroid.injected.signing.store.file=$GITHUB_WORKSPACE/keystore/randevu-paneli.jks \
-            -Pandroid.injected.signing.store.password="$SIFRE" \
-            -Pandroid.injected.signing.key.alias=randevu \
-            -Pandroid.injected.signing.key.password="$SIFRE"
-          cp app/build/outputs/apk/release/app-release.apk $GITHUB_WORKSPACE/RandevuPaneli.apk
+          if [ -z "$SIFRE" ]; then
+            echo "::warning::KEYSTORE_PASSWORD eklenmemiş. Sadece deneme amaçlı imzasız (debug) APK derleniyor, Releases'e konmayacak. KURULUM.md 1-b adımına bakın."
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk $GITHUB_WORKSPACE/RandevuPaneli.apk
+            echo "imzali=0" >> $GITHUB_OUTPUT
+          else
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file=$GITHUB_WORKSPACE/keystore/randevu-paneli.jks \
+              -Pandroid.injected.signing.store.password="$SIFRE" \
+              -Pandroid.injected.signing.key.alias=randevu \
+              -Pandroid.injected.signing.key.password="$SIFRE"
+            cp app/build/outputs/apk/release/app-release.apk $GITHUB_WORKSPACE/RandevuPaneli.apk
+            echo "imzali=1" >> $GITHUB_OUTPUT
+          fi
+      - name: Deneme APK'sını sakla
+        if: steps.apk.outputs.imzali == '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RandevuPaneli-deneme
+          path: RandevuPaneli.apk
       - name: APK'yı indirilebilir yap
+        if: steps.apk.outputs.imzali == '1'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.${{ github.run_number }}
